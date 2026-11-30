@@ -97,6 +97,23 @@ function requireAdminLogin()
         exit;
     }
     $_SESSION['last_activity'] = time();
+
+    /* Re-validate the account on every request: a blocked/removed user loses access
+       immediately, and role changes take effect without re-login. */
+    try {
+        $st = getDB()->prepare('SELECT is_active, role FROM admin_users WHERE id = ?');
+        $st->execute([(int)$_SESSION['admin_id']]);
+        $u = $st->fetch();
+        if (!$u || !(int)$u['is_active']) {
+            $_SESSION = [];
+            session_destroy();
+            header('Location: ' . BASE_URL . '/admin/login.php');
+            exit;
+        }
+        $_SESSION['admin_role'] = $u['role'];
+    } catch (Exception $e) {
+        /* DB hiccup: keep the existing session rather than locking everyone out */
+    }
 }
 
 function jsonResponse(array $data, $code = 200)
@@ -284,8 +301,8 @@ function holidayTypeLabel($type)
 function kmaModuleList()
 {
     return [
-        'notices', 'admissions', 'classes', 'faculty', 'holidays',
-        'exam_schedule', 'downloads', 'gallery', 'accounts', 'settings', 'users',
+        'notices', 'admissions', 'students', 'classes', 'faculty', 'holidays',
+        'exam_schedule', 'downloads', 'gallery', 'accounts', 'inventory', 'settings', 'users',
     ];
 }
 
@@ -299,7 +316,7 @@ function kmaIsSuperRole($role)
  *  and whenever no explicit per-user override exists for a module. */
 function kmaDefaultPermissions($role)
 {
-    $contentModules = ['notices','admissions','classes','faculty','holidays','exam_schedule','downloads','gallery'];
+    $contentModules = ['notices','admissions','students','classes','faculty','holidays','exam_schedule','downloads','gallery'];
     $matrix = [];
     foreach (kmaModuleList() as $m) {
         $matrix[$m] = ['can_read' => 0, 'can_insert' => 0, 'can_edit' => 0, 'can_delete' => 0];
@@ -314,7 +331,9 @@ function kmaDefaultPermissions($role)
             $matrix[$m] = ['can_read' => 1, 'can_insert' => 1, 'can_edit' => 1, 'can_delete' => 0];
         }
     } elseif ($role === 'accounts') {
-        $matrix['accounts'] = ['can_read' => 1, 'can_insert' => 1, 'can_edit' => 1, 'can_delete' => 0];
+        $matrix['accounts']  = ['can_read' => 1, 'can_insert' => 1, 'can_edit' => 1, 'can_delete' => 0];
+        $matrix['inventory'] = ['can_read' => 1, 'can_insert' => 1, 'can_edit' => 1, 'can_delete' => 0];
+        $matrix['students']  = ['can_read' => 1, 'can_insert' => 0, 'can_edit' => 0, 'can_delete' => 0];
     }
 
     return $matrix;

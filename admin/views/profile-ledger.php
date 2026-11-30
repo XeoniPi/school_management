@@ -6,6 +6,7 @@
  */
 require_once dirname(dirname(__DIR__)) . '/config/db.php';
 require_once dirname(dirname(__DIR__)) . '/config/app.php';
+require_once dirname(dirname(__DIR__)) . '/config/accounting.php';
 requireAdminLogin();
 requirePermission('accounts', 'read');
 
@@ -23,13 +24,13 @@ if ($type === 'student') {
     );
     $stmt->execute([$id]);
     $person = $stmt->fetch();
-    $txStmt = $pdo->prepare('SELECT * FROM transactions WHERE student_id=? ORDER BY transaction_date DESC, id DESC');
+    $txStmt = $pdo->prepare('SELECT v.id, v.voucher_no, v.voucher_type, v.voucher_date, v.total_amount, v.status, v.narration, (SELECT GROUP_CONCAT(DISTINCT l.head_name SEPARATOR \', \') FROM acc_voucher_lines l WHERE l.voucher_id=v.id AND l.head_name IS NOT NULL) AS heads FROM acc_vouchers v WHERE v.student_id=? ORDER BY v.voucher_date DESC, v.id DESC');
     $txStmt->execute([$id]);
 } else {
     $stmt = $pdo->prepare('SELECT * FROM faculty WHERE id=?');
     $stmt->execute([$id]);
     $person = $stmt->fetch();
-    $txStmt = $pdo->prepare('SELECT * FROM transactions WHERE faculty_id=? ORDER BY transaction_date DESC, id DESC');
+    $txStmt = $pdo->prepare('SELECT v.id, v.voucher_no, v.voucher_type, v.voucher_date, v.total_amount, v.status, v.narration, (SELECT GROUP_CONCAT(DISTINCT l.head_name SEPARATOR \', \') FROM acc_voucher_lines l WHERE l.voucher_id=v.id AND l.head_name IS NOT NULL) AS heads FROM acc_vouchers v WHERE v.faculty_id=? ORDER BY v.voucher_date DESC, v.id DESC');
     $txStmt->execute([$id]);
 }
 
@@ -37,8 +38,11 @@ if (!$person) { header('Location: ' . BASE_URL . '/admin/views/accounts.php'); e
 
 $txList = $txStmt->fetchAll();
 $totalIn = 0; $totalOut = 0;
+$kmaInTypes = ['receipt', 'fee_payment', 'stock_sale']; $kmaOutTypes = ['payment'];
 foreach ($txList as $r) {
-    if ($r['type'] === 'income') { $totalIn += $r['amount']; } else { $totalOut += $r['amount']; }
+    if ($r['status'] !== 'posted') { continue; }
+    if (in_array($r['voucher_type'], $kmaInTypes, true)) { $totalIn += $r['total_amount']; }
+    elseif (in_array($r['voucher_type'], $kmaOutTypes, true)) { $totalOut += $r['total_amount']; }
 }
 
 $catLabels = [
@@ -105,12 +109,14 @@ $photo = $type === 'faculty' && !empty($person['photo_path']) ? UPLOAD_IMAGES_UR
         <table>
           <thead><tr><th>Date</th><th>Category</th><th>Amount</th><th>Invoice</th></tr></thead>
           <tbody>
-            <?php foreach ($txList as $row): $isIncome = $row['type']==='income'; ?>
-            <tr>
-              <td class="text-xs whitespace-nowrap"><?php echo date('d M Y', strtotime($row['transaction_date'])); ?></td>
-              <td class="text-xs"><?php echo h(isset($catLabels[$row['category']]) ? $catLabels[$row['category']] : $row['category']); ?></td>
-              <td class="text-sm font-bold <?php echo $isIncome?'text-green-600':'text-red-600'; ?>"><?php echo $isIncome?'+':'-'; ?>৳<?php echo number_format($row['amount'],2); ?></td>
-              <td><a href="<?php echo BASE_URL; ?>/admin/views/invoice.php?id=<?php echo (int)$row['id']; ?>" target="_blank" class="text-blue-500 hover:underline text-xs"><i class="bi bi-receipt"></i> <?php echo h($row['invoice_no']); ?></a></td>
+            <?php foreach ($txList as $row):
+                $isIncome = in_array($row['voucher_type'], $kmaInTypes, true); $isOut = in_array($row['voucher_type'], $kmaOutTypes, true);
+                $sign = $isIncome ? '+' : ($isOut ? '-' : ''); $clr = $isIncome ? 'text-green-600' : ($isOut ? 'text-red-600' : 'text-kma-muted'); ?>
+            <tr class="<?php echo $row['status'] === 'reversed' ? 'opacity-50' : ''; ?>">
+              <td class="text-xs whitespace-nowrap"><?php echo date('d M Y', strtotime($row['voucher_date'])); ?></td>
+              <td class="text-xs"><?php echo h($row['heads'] ?: ucwords(str_replace('_', ' ', $row['voucher_type']))); ?><?php echo $row['status'] === 'reversed' ? ' (reversed)' : ''; ?></td>
+              <td class="text-sm font-bold <?php echo $clr; ?>"><?php echo $sign; ?>৳<?php echo number_format($row['total_amount'],2); ?></td>
+              <td><a href="<?php echo BASE_URL; ?>/admin/views/invoice.php?type=voucher&id=<?php echo (int)$row['id']; ?>" target="_blank" class="text-blue-500 hover:underline text-xs"><i class="bi bi-receipt"></i> <?php echo h($row['voucher_no']); ?></a></td>
             </tr>
             <?php endforeach; ?>
           </tbody>

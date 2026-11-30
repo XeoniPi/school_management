@@ -38,8 +38,12 @@ try {
 $acctIncome = 0; $acctExpense = 0;
 if ($canAccounts) {
     try {
-        $acctIncome  = (float)$pdo->query("SELECT COALESCE(SUM(amount),0) FROM transactions WHERE type='income'")->fetchColumn();
-        $acctExpense = (float)$pdo->query("SELECT COALESCE(SUM(amount),0) FROM transactions WHERE type='expense'")->fetchColumn();
+        require_once dirname(__DIR__) . '/config/accounting.php';
+        if (kmaAccReady($pdo)) {
+            $tot = kmaAccIncomeExpenseTotals($pdo);
+            $acctIncome  = $tot['income'] / 100;
+            $acctExpense = $tot['expense'] / 100;
+        }
     } catch (Exception $e) { /* accounts tables may not be migrated yet */ }
 }
 

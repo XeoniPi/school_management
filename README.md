@@ -222,3 +222,11 @@ Admin Panel → Settings → General → Google Maps URL
 - Design & Development: **XeoniFi**
 - School: Khalilullah Memorial Academy (KMA)
 - Location: মধ্যম বাগ্যা, চর-জুবলী, সুবর্ণচর, নোয়াখালী, বাংলাদেশ
+
+---
+
+## Accounting & Inventory (added 2026-11-07)
+Double-entry accounting, student fees, and inventory modules. Install steps, policies, security and tests: **`database/ACCOUNTING_MODULE.md`**. Run `database/migrations/2026_11_07_001_accounting_inventory.sql` once (after a backup).
+
+## Student 360° Profile (added 2026-11-12)
+Students directory + profile hub (overview, fees, documents, notes, class history). See **`database/STUDENT_MODULE.md`**. Run the new migration `2026_11_12_001_student_profiles.sql` (or Accounts → System Check → Install / Repair).

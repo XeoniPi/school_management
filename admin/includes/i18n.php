@@ -25,6 +25,8 @@ $GLOBALS['KMA_I18N'] = [
     'nav_downloads'   => ['en' => 'Downloads',        'bn' => 'ডাউনলোড'],
     'nav_gallery'     => ['en' => 'Gallery',          'bn' => 'গ্যালারি'],
     'nav_accounts'    => ['en' => 'Accounts',         'bn' => 'হিসাব'],
+    'nav_students'    => ['en' => 'Students',         'bn' => 'শিক্ষার্থী'],
+    'nav_inventory'   => ['en' => 'Inventory',        'bn' => 'ইনভেন্টরি'],
     'nav_users'       => ['en' => 'Staff Users',      'bn' => 'স্টাফ ইউজার'],
     'nav_error_log'   => ['en' => 'Error Logs',        'bn' => 'এরর লগ'],
     'nav_backup'      => ['en' => 'Database Backup',    'bn' => 'ডাটাবেজ ব্যাকআপ'],

@@ -7,6 +7,7 @@
  */
 require_once dirname(dirname(__DIR__)) . '/config/db.php';
 require_once dirname(dirname(__DIR__)) . '/config/app.php';
+require_once dirname(dirname(__DIR__)) . '/config/accounting.php';
 requireAdminLogin();
 requirePermission('faculty', 'read');
 
@@ -47,7 +48,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($pa === 'delete') {
             if (!hasPermission('faculty', 'delete')) { header('Location: ' . BASE_URL . '/admin/dashboard.php?flash=' . urlencode('You do not have permission to delete.') . '&flashType=error'); exit; }
             $did = (int)(isset($_POST['faculty_id']) ? $_POST['faculty_id'] : 0);
-            if ($did) {
+            if ($did && kmaAccPartyHasRecords($pdo, 'faculty', $did)) {
+                $flash = 'এই সদস্যের আর্থিক রেকর্ড আছে, তাই মুছে ফেলা যাবে না। নিষ্ক্রিয় করুন। (Has financial records — deactivate instead.)';
+            } elseif ($did) {
                 $row = $pdo->prepare('SELECT photo_path FROM faculty WHERE id=?');
                 $row->execute([$did]);
                 $r = $row->fetch();

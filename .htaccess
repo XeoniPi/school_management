@@ -24,6 +24,7 @@ RewriteBase /kma/
 # ── Block direct access to sensitive files/paths ─────────────
 RewriteRule ^config/               - [F,L]
 RewriteRule ^database/             - [F,L]
+RewriteRule ^tests/                - [F,L]
 RewriteRule ^logs/                 - [F,L]
 RewriteRule ^includes/             - [F,L]
 RewriteRule ^admin/includes/       - [F,L]

@@ -31,7 +31,7 @@ $modules = kmaModuleList();
 $moduleLabels = [
     'notices'=>'Notices','admissions'=>'Admissions','classes'=>'Classes & Subjects','faculty'=>'Faculty & Staff',
     'holidays'=>'Holidays','exam_schedule'=>'Exam Schedule','downloads'=>'Downloads','gallery'=>'Gallery',
-    'accounts'=>'Accounts','settings'=>'Settings','users'=>'Staff Users',
+    'accounts'=>'Accounts','inventory'=>'Inventory','students'=>'Students','settings'=>'Settings','users'=>'Staff Users',
 ];
 
 $flash = ''; $flashType = 'success'; $errors = [];

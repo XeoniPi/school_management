@@ -5,6 +5,7 @@
  */
 require_once dirname(dirname(__DIR__)) . '/config/db.php';
 require_once dirname(dirname(__DIR__)) . '/config/app.php';
+require_once dirname(dirname(__DIR__)) . '/config/accounting.php';
 requireAdminLogin();
 requirePermission('admissions', 'read');
 
@@ -44,9 +45,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($postAction === 'delete') {
             if (!hasPermission('admissions', 'delete')) { header('Location: ' . BASE_URL . '/admin/dashboard.php?flash=' . urlencode('You do not have permission to delete.') . '&flashType=error'); exit; }
             $aid = (int)(isset($_POST['admission_id']) ? $_POST['admission_id'] : 0);
-            if ($aid) {
-                $pdo->prepare('DELETE FROM admissions WHERE id=?')->execute([$aid]);
-                $flash = 'আবেদনটি মুছে ফেলা হয়েছে।';
+            if ($aid && kmaAccPartyHasRecords($pdo, 'student', $aid)) {
+                $flash = 'এই শিক্ষার্থীর আর্থিক রেকর্ড আছে, তাই মুছে ফেলা যাবে না। (Has financial records — cannot delete.)';
+            } elseif ($aid) {
+                try {
+                    $pdo->prepare('DELETE FROM admissions WHERE id=?')->execute([$aid]);
+                    $flash = 'আবেদনটি মুছে ফেলা হয়েছে।';
+                } catch (PDOException $e) {
+                    error_log('admission delete blocked: ' . $e->getMessage());
+                    $flash = 'আবেদনটি মুছে ফেলা যায়নি: অন্য রেকর্ডে ব্যবহৃত।';
+                }
             }
             header('Location: ' . BASE_URL . '/admin/views/admissions.php?flash=' . urlencode($flash));
             exit;
@@ -220,6 +228,9 @@ $stLabel = ['pending'=>'অপেক্ষমাণ','approved'=>'অনুম�
             <div class="flex items-center gap-2">
               <a href="<?php echo BASE_URL; ?>/admin/views/admissions.php?action=view&id=<?php echo (int)$adm['id']; ?>"
                  class="text-accent hover:underline text-xs font-semibold"><i class="bi bi-eye-fill"></i> দেখুন</a>
+              <?php if ($adm['status'] === 'enrolled' && hasPermission('students', 'read')): ?>
+              <a href="<?php echo BASE_URL; ?>/admin/views/student-profile.php?id=<?php echo (int)$adm['id']; ?>" class="text-blue-600 hover:underline text-xs font-semibold"><i class="bi bi-person-lines-fill"></i> প্রোফাইল</a>
+              <?php endif; ?>
               <?php if ($adm['status'] === 'pending' && $canEdit): ?>
               <?php if ($canEdit): ?>
 <form method="POST" class="inline" onsubmit="return confirm('এই আবেদনটি গ্রহণ করবেন?')">

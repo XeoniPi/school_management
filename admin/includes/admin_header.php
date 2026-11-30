@@ -14,6 +14,7 @@ $navItems = [
   ['dashboard',  BASE_URL.'/admin/dashboard.php',        'bi-speedometer2',      'nav_dashboard',  null],
   ['notices',    BASE_URL.'/admin/views/notices.php',    'bi-bell-fill',         'nav_notices',    'notices'],
   ['admissions', BASE_URL.'/admin/views/admissions.php', 'bi-person-plus-fill',  'nav_admissions', 'admissions'],
+  ['students',   BASE_URL.'/admin/views/students.php',   'bi-mortarboard-fill',  'nav_students',   'students'],
   ['classes',    BASE_URL.'/admin/views/classes.php',    'bi-grid-3x3-gap-fill','nav_classes',     'classes'],
   ['faculty',    BASE_URL.'/admin/views/faculty.php',    'bi-person-vcard-fill','nav_faculty',     'faculty'],
   ['holidays',   BASE_URL.'/admin/views/holidays.php',   'bi-calendar3',         'nav_holidays',   'holidays'],
@@ -21,10 +22,27 @@ $navItems = [
   ['gallery',    BASE_URL.'/admin/views/gallery.php',    'bi-images',            'nav_gallery',    'gallery'],
   ['messages',   BASE_URL.'/admin/views/messages.php',   'bi-chat-dots-fill',    'nav_messages',   null],
   ['accounts',   BASE_URL.'/admin/views/accounts.php',   'bi-cash-coin',         'nav_accounts',   'accounts'],
+  ['inventory',  BASE_URL.'/admin/views/inventory.php',  'bi-box-seam-fill',     'nav_inventory',  'inventory'],
   ['users',      BASE_URL.'/admin/views/users.php',      'bi-people-fill',       'nav_users',      'users'],
   ['error-log',  BASE_URL.'/admin/views/error-log.php',  'bi-bug-fill',          'nav_error_log',  'users'],
   ['backup',     BASE_URL.'/admin/views/backup.php',     'bi-database-fill-down','nav_backup',     'users'],
   ['settings',   BASE_URL.'/admin/views/settings.php',   'bi-gear-fill',         'nav_settings',   'settings'],
+];
+
+/* Collapsible groups: item key => pages that open it + [url, icon, EN, BN, required action|null, page key] */
+$kmaNavGroups = [
+  'accounts' => ['pages' => ['accounts','accounts-fees','accounts-reports','accounts-config','profile-ledger'], 'links' => [
+    ['/admin/views/accounts.php',         'bi-journal-text',        'Accounts Home',   'অ্যাকাউন্টস হোম',            null,   'accounts'],
+    ['/admin/views/accounts-fees.php',    'bi-receipt',             'Student Fees',   'শিক্ষার্থী ফি',      null,   'accounts-fees'],
+    ['/admin/views/accounts-reports.php', 'bi-bar-chart-line-fill', 'Reports',        'রিপোর্ট',           null,   'accounts-reports'],
+    ['/admin/views/accounts-config.php',  'bi-sliders',             'Settings',  'সেটিংস',        'edit', 'accounts-config'],
+  ]],
+  'inventory' => ['pages' => ['inventory','inventory-docs','inventory-reports','inventory-config'], 'links' => [
+    ['/admin/views/inventory.php',         'bi-box-seam',            'Stock & Items',           'স্টক ও আইটেম',          null,   'inventory'],
+    ['/admin/views/inventory-docs.php',    'bi-arrow-left-right',    'Purchases & Stock Moves', 'ক্রয় ও স্টক মুভমেন্ট', null,   'inventory-docs'],
+    ['/admin/views/inventory-reports.php', 'bi-bar-chart-line-fill', 'Reports',                 'রিপোর্ট',               null,   'inventory-reports'],
+    ['/admin/views/inventory-config.php',  'bi-sliders',             'Categories & Suppliers',  'ক্যাটাগরি ও সরবরাহকারী', 'edit', 'inventory-config'],
+  ]],
 ];
 
 /* 'messages' has no dedicated module — visible to super_admin/admin/editor only (not accounts/moderator) */
@@ -61,6 +79,10 @@ tailwind.config = { darkMode: 'class', theme: { extend: {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Hind+Siliguri:wght@400;600;700&display=swap" rel="stylesheet"/>
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet"/>
 <link rel="stylesheet" href="<?php echo BASE_URL; ?>/assets/css/admin.css"/>
+<?php if (!empty($pageCss)): foreach (explode(',', $pageCss) as $kmaCssFile): $kmaCssFile = trim($kmaCssFile);
+  if (preg_match('/^[a-z0-9_-]+\.css$/', $kmaCssFile)): ?>
+<link rel="stylesheet" href="<?php echo BASE_URL; ?>/assets/css/<?php echo h($kmaCssFile); ?>"/>
+<?php endif; endforeach; endif; ?>
 <style>
 ::-webkit-scrollbar{width:5px}::-webkit-scrollbar-thumb{background:#2e6b3e;border-radius:3px}
 .form-input{width:100%;padding:.65rem .9rem;border:1.5px solid #e5e7eb;border-radius:.5rem;font-size:.875rem;background:white;color:#1a1a2e;transition:border-color .2s,box-shadow .2s}
@@ -162,6 +184,26 @@ tbody td{padding:.7rem 1rem;font-size:.83rem;color:#374151;vertical-align:middle
   <nav class="admin-nav">
     <?php foreach ($navItems as $item):
       if (!kmaNavAllowed($item[4], $item[0], $adminRole)) { continue; }
+      if (isset($kmaNavGroups[$item[0]])):
+        $grp = $kmaNavGroups[$item[0]];
+        $grpOpen = in_array($currentAdminPage, $grp['pages'], true);
+    ?>
+    <div class="admin-nav-group">
+      <button type="button" class="admin-nav-link admin-nav-group-toggle <?php echo $grpOpen ? 'active' : ''; ?>" data-nav-group="<?php echo h($item[0]); ?>-group" aria-expanded="<?php echo $grpOpen?'true':'false'; ?>">
+        <i class="bi <?php echo h($item[2]); ?>"></i>
+        <span class="flex-1 text-left"><?php echo t($item[3]); ?></span>
+        <i class="bi bi-chevron-down admin-nav-caret"></i>
+      </button>
+      <div class="admin-nav-subgroup" id="<?php echo h($item[0]); ?>-group" style="<?php echo $grpOpen ? '' : 'display:none'; ?>">
+        <?php foreach ($grp['links'] as $lk):
+          if ($lk[4] !== null && !hasPermission($item[4], $lk[4])) { continue; } ?>
+        <a href="<?php echo BASE_URL . h($lk[0]); ?>" class="admin-nav-sublink <?php echo $currentAdminPage === $lk[5] ? 'active' : ''; ?>">
+          <i class="bi <?php echo h($lk[1]); ?>"></i> <span data-i18n-en><?php echo h($lk[2]); ?></span><span data-i18n-bn><?php echo h($lk[3]); ?></span>
+        </a>
+        <?php endforeach; ?>
+      </div>
+    </div>
+      <?php continue; endif;
       if ($item[0] === 'admissions'):
         $admActive = $currentAdminPage === 'admissions';
         $subStatus = isset($_GET['status']) ? $_GET['status'] : '';

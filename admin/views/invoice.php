@@ -1,42 +1,88 @@
 <?php
 /**
  * KMA — admin/views/invoice.php  |  PHP 7.2
- * Printable A4 invoice for a single transaction. Two copies on
- * one page (office copy + the transacting party's copy), split
- * by a dashed "cut here" line so it can be separated after print.
+ * Printable A4 documents (two copies per page: office + party, dashed cut line).
+ *   ?type=voucher&id=      receipt / payment / journal / any ledger voucher
+ *   ?type=fee_invoice&id=  student fee invoice
+ *   ?type=fee_payment&id=  fee money receipt
+ *   ?type=inv_doc&id=      stock document (purchase, issue, sale ...)
+ *   ?id=                   (legacy link) = voucher id
  */
 require_once dirname(dirname(__DIR__)) . '/config/db.php';
 require_once dirname(dirname(__DIR__)) . '/config/app.php';
+require_once dirname(dirname(__DIR__)) . '/config/accounting.php';
 requireAdminLogin();
-requirePermission('accounts', 'read');
 
-$pdo = getDB();
-$id  = isset($_GET['id']) ? (int)$_GET['id'] : 0;
+$pdo  = getDB();
+$type = isset($_GET['type']) ? $_GET['type'] : 'voucher';
+if (!in_array($type, ['voucher', 'fee_invoice', 'fee_payment', 'inv_doc'], true)) { $type = 'voucher'; }
+requirePermission($type === 'inv_doc' ? 'inventory' : 'accounts', 'read');
+if (!kmaAccReady($pdo)) { die('Accounting module is not installed.'); }
+$id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 
-$stmt = $pdo->prepare(
-    'SELECT t.*, s.student_name_bn, s.student_name_en, s.app_no, f.name_bn AS faculty_name, f.designation
-     FROM transactions t
-     LEFT JOIN admissions s ON s.id = t.student_id
-     LEFT JOIN faculty f ON f.id = t.faculty_id
-     WHERE t.id = ?'
-);
-$stmt->execute([$id]);
-$tx = $stmt->fetch();
-if (!$tx) { die('Invoice not found.'); }
+$studentName = "COALESCE(NULLIF(s.student_name_en,''), s.student_name_bn)";
+$doc = ['title' => '', 'no' => '', 'date' => '', 'rows' => [], 'amount_label' => 'Amount', 'amount' => '', 'back' => '/admin/views/accounts.php', 'void' => false];
+$M = function ($c) { return '৳ ' . kmaAccFmt($c); };
 
-$catLabels = [
-    'admission_fee'=>'Admission Fee','monthly_fee'=>'Monthly Fee','exam_fee'=>'Exam Fee','donation'=>'Donation','other'=>'Other',
-    'salary'=>'Salary','bonus'=>'Bonus','utilities'=>'Utilities','electric_bill'=>'Electric Bill','internet_bill'=>'Internet Bill',
-    'office_expense'=>'Office Expense','event'=>'Event','meeting'=>'Meeting',
-];
-
-$partyName = '—';
-if ($tx['party_type'] === 'student' && $tx['student_id']) {
-    $partyName = $tx['student_name_bn'] . (!empty($tx['app_no']) ? ' (' . $tx['app_no'] . ')' : '');
-} elseif ($tx['party_type'] === 'faculty' && $tx['faculty_id']) {
-    $partyName = $tx['faculty_name'] . (!empty($tx['designation']) ? ' — ' . $tx['designation'] : '');
-} elseif (!empty($tx['party_name'])) {
-    $partyName = $tx['party_name'];
+if ($type === 'voucher') {
+    $st = $pdo->prepare("SELECT v.*, COALESCE($studentName, f.name_bn, sp.name, v.party_name) AS party FROM acc_vouchers v LEFT JOIN admissions s ON s.id=v.student_id
+        LEFT JOIN faculty f ON f.id=v.faculty_id LEFT JOIN inv_suppliers sp ON sp.id=v.supplier_id WHERE v.id=?");
+    $st->execute([$id]); $v = $st->fetch();
+    if (!$v) { die('Voucher not found.'); }
+    $ls = $pdo->prepare('SELECT l.*, a.name AS aname, a.cash_type FROM acc_voucher_lines l JOIN acc_accounts a ON a.id=l.account_id WHERE l.voucher_id=? ORDER BY l.line_no');
+    $ls->execute([$id]); $lines = $ls->fetchAll();
+    $isIn = $v['voucher_type'] === 'receipt'; $isOut = $v['voucher_type'] === 'payment';
+    $doc['title'] = $isIn ? 'Money Receipt' : ($isOut ? 'Payment Voucher' : 'Voucher');
+    $doc['no'] = $v['voucher_no']; $doc['date'] = $v['voucher_date']; $doc['void'] = $v['status'] === 'reversed';
+    $doc['rows'][] = ['Type', ucwords(str_replace('_', ' ', $v['voucher_type']))];
+    if ($isIn || $isOut) {
+        $hl = ''; $cash = '';
+        foreach ($lines as $l) { if ($l['head_name']) { $hl = $l['head_name']; } if ($l['cash_type']) { $cash = $l['aname']; } }
+        $doc['rows'][] = ['Category', $hl];
+        $doc['rows'][] = [$isIn ? 'Received From' : 'Paid To', $v['party'] ?: '—'];
+        $doc['rows'][] = ['Payment Method', $cash];
+    } else {
+        if ($v['party']) { $doc['rows'][] = ['Party', $v['party']]; }
+        foreach ($lines as $l) { $doc['rows'][] = [$l['aname'], (kmaAccCents($l['debit']) ? 'Dr ' . kmaAccFmtDb($l['debit']) : 'Cr ' . kmaAccFmtDb($l['credit']))]; }
+    }
+    if ($v['reference_no']) { $doc['rows'][] = ['Reference', $v['reference_no']]; }
+    if ($v['narration']) { $doc['rows'][] = ['Remark', $v['narration']]; }
+    $doc['amount'] = '৳ ' . kmaAccFmtDb($v['total_amount']);
+} elseif ($type === 'fee_invoice') {
+    $st = $pdo->prepare("SELECT i.*, $studentName AS sname, s.app_no, c.class_name FROM fee_invoices i JOIN admissions s ON s.id=i.student_id LEFT JOIN classes c ON c.id=s.apply_class_id WHERE i.id=?");
+    $st->execute([$id]); $i = $st->fetch();
+    if (!$i) { die('Invoice not found.'); }
+    $it = $pdo->prepare('SELECT head_name, description, amount FROM fee_invoice_items WHERE invoice_id=? ORDER BY id'); $it->execute([$id]);
+    $paid = kmaAccInvoicePaid($pdo, $id); $total = kmaAccCents($i['total']);
+    $doc['title'] = 'Fee Invoice'; $doc['no'] = $i['invoice_no']; $doc['date'] = $i['invoice_date']; $doc['void'] = $i['status'] === 'cancelled'; $doc['back'] = '/admin/views/accounts-fees.php';
+    $doc['rows'][] = ['Student', $i['sname'] . ' (' . $i['app_no'] . ')']; $doc['rows'][] = ['Class', $i['class_name']];
+    if ($i['period_label']) { $doc['rows'][] = ['Period', $i['period_label']]; }
+    if ($i['due_date']) { $doc['rows'][] = ['Due Date', date('d M Y', strtotime($i['due_date']))]; }
+    foreach ($it->fetchAll() as $x) { $doc['rows'][] = [$x['head_name'], '৳ ' . kmaAccFmtDb($x['amount'])]; }
+    if (kmaAccCents($i['discount'])) { $doc['rows'][] = ['Discount / Waiver', '− ৳ ' . kmaAccFmtDb($i['discount'])]; }
+    $doc['rows'][] = ['Paid So Far', $M($paid)]; $doc['rows'][] = ['Balance Due', $M($i['status'] === 'open' ? $total - $paid : 0)];
+    $doc['amount_label'] = 'Invoice Total'; $doc['amount'] = '৳ ' . kmaAccFmtDb($i['total']);
+} elseif ($type === 'fee_payment') {
+    $st = $pdo->prepare("SELECT p.*, $studentName AS sname, s.app_no, c.class_name, a.name AS aname FROM fee_payments p JOIN admissions s ON s.id=p.student_id LEFT JOIN classes c ON c.id=s.apply_class_id JOIN acc_accounts a ON a.id=p.account_id WHERE p.id=?");
+    $st->execute([$id]); $p = $st->fetch();
+    if (!$p) { die('Receipt not found.'); }
+    $al = $pdo->prepare('SELECT a.amount, i.invoice_no, i.period_label FROM fee_payment_allocations a JOIN fee_invoices i ON i.id=a.invoice_id WHERE a.payment_id=? ORDER BY i.invoice_date, i.id'); $al->execute([$id]);
+    $doc['title'] = 'Fee Money Receipt'; $doc['no'] = $p['receipt_no']; $doc['date'] = $p['payment_date']; $doc['void'] = $p['status'] === 'reversed'; $doc['back'] = '/admin/views/accounts-fees.php?action=payments';
+    $doc['rows'][] = ['Received From', $p['sname'] . ' (' . $p['app_no'] . ')']; $doc['rows'][] = ['Class', $p['class_name']];
+    foreach ($al->fetchAll() as $x) { $doc['rows'][] = ['Against ' . $x['invoice_no'] . ($x['period_label'] ? ' (' . $x['period_label'] . ')' : ''), '৳ ' . kmaAccFmtDb($x['amount'])]; }
+    $doc['rows'][] = ['Payment Method', $p['aname']]; if ($p['reference_no']) { $doc['rows'][] = ['Reference', $p['reference_no']]; }
+    $doc['amount_label'] = 'Amount Received'; $doc['amount'] = '৳ ' . kmaAccFmtDb($p['amount']);
+} else {
+    $st = $pdo->prepare("SELECT d.*, sp.name AS sname, COALESCE(NULLIF(s.student_name_en,''), s.student_name_bn) AS stn FROM inv_documents d LEFT JOIN inv_suppliers sp ON sp.id=d.supplier_id LEFT JOIN admissions s ON s.id=d.student_id WHERE d.id=?");
+    $st->execute([$id]); $d = $st->fetch();
+    if (!$d) { die('Document not found.'); }
+    $it = $pdo->prepare('SELECT x.qty, x.unit_cost, x.line_total, x.sale_total, i.name, i.unit FROM inv_document_items x JOIN inv_items i ON i.id=x.item_id WHERE x.doc_id=? ORDER BY x.id'); $it->execute([$id]);
+    $doc['title'] = ucwords(str_replace('_', ' ', $d['doc_type'])); $doc['no'] = $d['doc_no']; $doc['date'] = $d['doc_date']; $doc['void'] = $d['status'] === 'reversed'; $doc['back'] = '/admin/views/inventory-docs.php';
+    if ($d['sname']) { $doc['rows'][] = ['Supplier', $d['sname']]; } if ($d['stn']) { $doc['rows'][] = ['Student', $d['stn']]; } elseif ($d['party_name']) { $doc['rows'][] = ['Party', $d['party_name']]; }
+    foreach ($it->fetchAll() as $x) { $doc['rows'][] = [$x['name'] . ' × ' . kmaAccFmtQty($x['qty']) . ' ' . $x['unit'], '৳ ' . kmaAccFmtDb($d['doc_type'] === 'sale' ? $x['sale_total'] : $x['line_total'])]; }
+    if ($d['reference_no']) { $doc['rows'][] = ['Reference', $d['reference_no']]; } if ($d['reason']) { $doc['rows'][] = ['Remark', $d['reason']]; }
+    $doc['amount_label'] = $d['doc_type'] === 'sale' ? 'Sale Total' : 'Total Value'; $doc['amount'] = '৳ ' . kmaAccFmtDb($d['doc_type'] === 'sale' ? $d['paid_amount'] : $d['total_amount']);
+    $doc['back'] = '/admin/views/inventory-docs.php?action=view&id=' . $id;
 }
 
 $site      = getSiteSettings();
@@ -47,9 +93,8 @@ $email     = isset($site['school_email'])   ? $site['school_email']   : 'info@km
 $address   = isset($site['school_address']) ? $site['school_address'] : '';
 $website   = 'kma.edu.bd';
 
-function renderInvoiceCopy($copyLabel, $tx, $partyName, $catLabels, $schoolBn, $schoolEn, $phone, $email, $address, $website)
+function renderInvoiceCopy($copyLabel, $doc, $schoolBn, $schoolEn, $phone, $email, $address, $website)
 {
-    $isIncome = $tx['type'] === 'income';
     ?>
     <div class="inv-copy">
       <div class="inv-head">
@@ -73,20 +118,17 @@ function renderInvoiceCopy($copyLabel, $tx, $partyName, $catLabels, $schoolBn, $
         </div>
         <div class="inv-meta">
           <div class="inv-copy-tag"><?php echo h($copyLabel); ?></div>
-          <div class="inv-no">Invoice: <?php echo h($tx['invoice_no']); ?></div>
-          <div class="inv-date">Date: <?php echo date('d M Y', strtotime($tx['transaction_date'])); ?></div>
+          <div class="inv-no"><?php echo h($doc['title']); ?>: <?php echo h($doc['no']); ?></div>
+          <div class="inv-date">Date: <?php echo date('d M Y', strtotime($doc['date'])); ?></div>
+          <?php if ($doc['void']): ?><div class="inv-copy-tag">VOID / REVERSED</div><?php endif; ?>
         </div>
       </div>
 
       <table class="inv-table">
-        <tr><th>Type</th><td><?php echo $isIncome ? 'Income (Received)' : 'Expense (Paid)'; ?></td></tr>
-        <tr><th>Category</th><td><?php echo h(isset($catLabels[$tx['category']]) ? $catLabels[$tx['category']] : $tx['category']); ?></td></tr>
-        <tr><th><?php echo $isIncome ? 'Received From' : 'Paid To'; ?></th><td><?php echo h($partyName); ?></td></tr>
-        <tr><th>Payment Method</th><td><?php echo h(ucfirst($tx['payment_method'])); ?></td></tr>
-        <?php if (!empty($tx['remark'])): ?>
-        <tr><th>Remark</th><td><?php echo h($tx['remark']); ?></td></tr>
-        <?php endif; ?>
-        <tr class="inv-amount-row"><th>Amount</th><td>৳ <?php echo number_format($tx['amount'], 2); ?></td></tr>
+        <?php foreach ($doc['rows'] as $r): ?>
+        <tr><th><?php echo h($r[0]); ?></th><td><?php echo h($r[1]); ?></td></tr>
+        <?php endforeach; ?>
+        <tr class="inv-amount-row"><th><?php echo h($doc['amount_label']); ?></th><td><?php echo h($doc['amount']); ?></td></tr>
       </table>
 
       <div class="inv-sign-row">
@@ -102,7 +144,7 @@ function renderInvoiceCopy($copyLabel, $tx, $partyName, $catLabels, $schoolBn, $
     <?php
 }
 
-$pageTitle = 'Invoice ' . $tx['invoice_no'];
+$pageTitle = $doc['title'] . ' ' . $doc['no'];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -116,17 +158,18 @@ $pageTitle = 'Invoice ' . $tx['invoice_no'];
 <body>
 
 <div class="inv-toolbar no-print">
-  <button onclick="window.print()"><i class="bi bi-printer-fill"></i> Print Invoice</button>
-  <a href="<?php echo BASE_URL; ?>/admin/views/accounts.php"><i class="bi bi-arrow-left"></i> Back</a>
+  <button type="button" data-print><i class="bi bi-printer-fill"></i> Print</button>
+  <a href="<?php echo BASE_URL . h($doc['back']); ?>"><i class="bi bi-arrow-left"></i> Back</a>
 </div>
 
 <div class="inv-page">
-  <?php renderInvoiceCopy('OFFICE COPY', $tx, $partyName, $catLabels, $schoolBn, $schoolEn, $phone, $email, $address, $website); ?>
+  <?php renderInvoiceCopy('OFFICE COPY', $doc, $schoolBn, $schoolEn, $phone, $email, $address, $website); ?>
 
   <div class="inv-cut-line"><span><i class="bi bi-scissors"></i> cut here</span></div>
 
-  <?php renderInvoiceCopy('CUSTOMER COPY', $tx, $partyName, $catLabels, $schoolBn, $schoolEn, $phone, $email, $address, $website); ?>
+  <?php renderInvoiceCopy('CUSTOMER COPY', $doc, $schoolBn, $schoolEn, $phone, $email, $address, $website); ?>
 </div>
 
+<script>document.addEventListener('click',function(e){if(e.target.closest&&e.target.closest('[data-print]')){window.print();}});</script>
 </body>
 </html>

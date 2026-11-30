@@ -18,10 +18,10 @@ if (!in_array($cat, $allowed)) { $cat = 'all'; }
 
 /* Fetch downloads */
 if ($cat === 'all') {
-    $stmt = $pdo->prepare('SELECT * FROM downloads WHERE is_active=1 ORDER BY category, sort_order, created_at DESC');
+    $stmt = $pdo->prepare('SELECT * FROM downloads WHERE is_active=1 ORDER BY category, created_at DESC');
     $stmt->execute();
 } else {
-    $stmt = $pdo->prepare('SELECT * FROM downloads WHERE is_active=1 AND category=? ORDER BY sort_order, created_at DESC');
+    $stmt = $pdo->prepare('SELECT * FROM downloads WHERE is_active=1 AND category=? ORDER BY created_at DESC');
     $stmt->execute([$cat]);
 }
 $downloads = $stmt->fetchAll(PDO::FETCH_ASSOC);
